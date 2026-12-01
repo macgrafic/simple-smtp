@@ -2,7 +2,7 @@
 /**
  * Plugin Name: Simple SMTP
  * Description: Envía todos los correos de WordPress (WooCommerce, formularios de Bricks, avisos…) a través de un servidor SMTP. Configurable desde Ajustes → Simple SMTP o con constantes en wp-config.php.
- * Version: 1.0.0
+ * Version: 1.0.1
  * Author: Paco Castilla
  * Author URI: https://macgrafic.com
  * License: GPL2
@@ -231,20 +231,30 @@ class Simple_SMTP {
 		$old  = get_option(self::OPTION, array());
 		$opts = $old;
 
+		// Solo se aceptan textos (un campo enviado como array cuenta como vacío).
+		$str = function ($key) use ($in) {
+			return (isset($in[$key]) && is_string($in[$key])) ? $in[$key] : '';
+		};
+
+		$port = (int) $str('port');
+		$enc  = $str('encryption');
+
 		$opts['enabled']    = empty($in['enabled']) ? 0 : 1;
-		$opts['host']       = sanitize_text_field(isset($in['host']) ? $in['host'] : '');
-		$opts['port']       = max(1, min(65535, (int) (isset($in['port']) ? $in['port'] : 587)));
-		$opts['encryption'] = in_array(isset($in['encryption']) ? $in['encryption'] : '', array('tls', 'ssl', 'none'), true) ? $in['encryption'] : 'tls';
+		$opts['host']       = sanitize_text_field($str('host'));
+		$opts['port']       = ($port >= 1 && $port <= 65535) ? $port : 587;
+		$opts['encryption'] = in_array($enc, array('tls', 'ssl', 'none'), true) ? $enc : 'tls';
 		$opts['auth']       = empty($in['auth']) ? 0 : 1;
-		$opts['user']       = sanitize_text_field(isset($in['user']) ? $in['user'] : '');
-		$opts['from_email'] = sanitize_email(isset($in['from_email']) ? $in['from_email'] : '');
-		$opts['from_name']  = sanitize_text_field(isset($in['from_name']) ? $in['from_name'] : '');
+		$opts['user']       = sanitize_text_field($str('user'));
+		$opts['from_email'] = sanitize_email($str('from_email'));
+		$opts['from_name']  = sanitize_text_field($str('from_name'));
 
 		// Contraseña: vacía = mantener la guardada. Casilla "borrar" = eliminarla.
+		// No se sanea: puede contener cualquier carácter y nunca se imprime.
+		$pass = $str('pass');
 		if (!empty($in['pass_clear'])) {
 			$opts['pass_enc'] = '';
-		} elseif (isset($in['pass']) && $in['pass'] !== '') {
-			$opts['pass_enc'] = $this->encrypt($in['pass']);
+		} elseif ($pass !== '') {
+			$opts['pass_enc'] = $this->encrypt($pass);
 		}
 
 		// Los campos fijados en wp-config.php llegan deshabilitados: conservar lo anterior.
@@ -262,7 +272,7 @@ class Simple_SMTP {
 		if (!current_user_can('manage_options')) wp_die('No tienes permiso.');
 		check_admin_referer('simple_smtp_test');
 
-		$to = sanitize_email(wp_unslash(isset($_POST['test_to']) ? $_POST['test_to'] : ''));
+		$to = (isset($_POST['test_to']) && is_string($_POST['test_to'])) ? sanitize_email(wp_unslash($_POST['test_to'])) : '';
 		if (!is_email($to)) {
 			$this->redirect(array('test' => 'bad_email'));
 		}
@@ -282,6 +292,12 @@ class Simple_SMTP {
 		remove_action('wp_mail_failed', $catch);
 		$this->testing = false;
 
+		// Dejar el mailer sin depuración por si se envía algo más en esta petición.
+		global $phpmailer;
+		if (is_object($phpmailer)) {
+			$phpmailer->SMTPDebug = 0;
+		}
+
 		set_transient('simple_smtp_test_' . get_current_user_id(), array(
 			'ok'    => $ok,
 			'to'    => $to,
@@ -292,21 +308,23 @@ class Simple_SMTP {
 		$this->redirect(array('test' => $ok ? 'ok' : 'fail'));
 	}
 
-	/** Quita del registro de depuración las líneas de autenticación (credenciales en base64). */
+	/**
+	 * Quita las credenciales del registro de depuración: el usuario y la contraseña
+	 * viajan en base64 durante AUTH LOGIN / AUTH PLAIN.
+	 */
 	private function scrub_debug($lines) {
+		$user = (string) $this->get('user');
+		$pass = (string) $this->get('pass');
+		$secrets = array_filter(array(
+			$pass,
+			base64_encode($pass),
+			base64_encode("\0" . $user . "\0" . $pass),
+			base64_encode($user . "\0" . $user . "\0" . $pass),
+		), 'strlen');
+
 		$out = array();
-		$hide_next = false;
 		foreach ($lines as $line) {
-			if ($hide_next && strpos($line, 'CLIENT -> SERVER:') !== false) {
-				$out[] = 'CLIENT -> SERVER: [oculto]';
-				continue;
-			}
-			$hide_next = (stripos($line, 'AUTH') !== false || strpos($line, 'SERVER -> CLIENT: 334') !== false);
-			if (stripos($line, 'CLIENT -> SERVER: AUTH') !== false) {
-				$out[] = 'CLIENT -> SERVER: AUTH [oculto]';
-				continue;
-			}
-			$out[] = $line;
+			$out[] = str_replace($secrets, '[oculto]', $line);
 		}
 		return array_slice($out, -60);
 	}
@@ -362,6 +380,10 @@ class Simple_SMTP {
 						</details>
 					<?php endif; ?>
 				</div>
+			<?php endif; ?>
+
+			<?php if (!defined('AUTH_KEY') || !defined('SECURE_AUTH_KEY') || AUTH_KEY === 'put your unique phrase here') : ?>
+				<div class="notice notice-warning"><p>Tu <code>wp-config.php</code> no tiene claves secretas propias (<code>AUTH_KEY</code>, <code>SECURE_AUTH_KEY</code>…): la contraseña no queda bien protegida. Genera unas en <a href="https://api.wordpress.org/secret-key/1.1/salt/" target="_blank" rel="noopener">api.wordpress.org/secret-key</a>, o define <code>SIMPLE_SMTP_PASS</code> en <code>wp-config.php</code>.</p></div>
 			<?php endif; ?>
 
 			<?php if ($this->pass_unreadable()) : ?>
