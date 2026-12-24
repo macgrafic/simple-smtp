@@ -2,7 +2,8 @@
 /**
  * Plugin Name: Simple SMTP
  * Description: Envía todos los correos de WordPress (WooCommerce, formularios de Bricks, avisos…) a través de un servidor SMTP. Configurable desde Ajustes → Simple SMTP o con constantes en wp-config.php.
- * Version: 1.1.0
+ * Version: 1.1.1
+ * Update URI: https://github.com/macgrafic/simple-smtp/
  * Author: Paco Castilla
  * Author URI: https://macgrafic.com
  * License: GPL2

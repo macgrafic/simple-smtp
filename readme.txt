@@ -3,7 +3,7 @@ Contributors: pakocastilla
 Tags: smtp, email, mail, woocommerce, phpmailer
 Requires at least: 5.8
 Tested up to: 7.2
-Stable tag: 1.1.0
+Stable tag: 1.1.1
 Requires PHP: 8.4
 License: GPL2
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
@@ -32,6 +32,9 @@ Envía todos los correos de WordPress a través de un servidor SMTP.
     define('SIMPLE_SMTP_ENABLED', true);
 
 == Changelog ==
+
+= 1.1.1 =
+* Corrección importante: WordPress ofrecía como actualización otro plugin de WordPress.org con el mismo nombre. Las actualizaciones llegan ahora solo desde GitHub (Update URI).
 
 = 1.1.0 =
 * Seguridad: para cambiar el servidor, el puerto, el cifrado o el usuario hay que volver a escribir la contraseña.
