@@ -2,9 +2,9 @@
 Contributors: pakocastilla
 Tags: smtp, email, mail, woocommerce, phpmailer
 Requires at least: 5.8
-Tested up to: 6.9
-Stable tag: 1.0.1
-Requires PHP: 7.4
+Tested up to: 7.2
+Stable tag: 1.1.0
+Requires PHP: 8.4
 License: GPL2
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -17,7 +17,7 @@ Envía todos los correos de WordPress a través de un servidor SMTP.
 * Cualquier ajuste se puede fijar en wp-config.php; en ese caso el campo aparece bloqueado en la pantalla.
 * Fuerza el remitente al buzón autorizado para cumplir SPF/DMARC.
 * Botón de correo de prueba con detalle técnico si falla.
-* Registro de los últimos errores de envío (también en WooCommerce → Estado → Registros, fuente "simple-smtp").
+* Registro de los últimos errores de envío, que se borran a los 30 días (también en WooCommerce → Estado → Registros, fuente "simple-smtp").
 
 == Constantes opcionales para wp-config.php ==
 
@@ -32,6 +32,13 @@ Envía todos los correos de WordPress a través de un servidor SMTP.
     define('SIMPLE_SMTP_ENABLED', true);
 
 == Changelog ==
+
+= 1.1.0 =
+* Seguridad: para cambiar el servidor, el puerto, el cifrado o el usuario hay que volver a escribir la contraseña.
+* Seguridad: aviso si la contraseña se envía sin cifrar.
+* Privacidad: los errores de envío se borran a los 30 días.
+* Requiere PHP 8.4. Sin avisos de funciones obsoletas en PHP 8.4 y 8.5.
+* El comprobador de actualizaciones solo se carga en la administración, el cron y WP-CLI.
 
 = 1.0.1 =
 * Seguridad: validación más estricta de los campos del formulario.

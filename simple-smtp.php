@@ -2,24 +2,27 @@
 /**
  * Plugin Name: Simple SMTP
  * Description: Envía todos los correos de WordPress (WooCommerce, formularios de Bricks, avisos…) a través de un servidor SMTP. Configurable desde Ajustes → Simple SMTP o con constantes en wp-config.php.
- * Version: 1.0.1
+ * Version: 1.1.0
  * Author: Paco Castilla
  * Author URI: https://macgrafic.com
  * License: GPL2
  * Requires at least: 5.8
- * Requires PHP: 7.4
+ * Requires PHP: 8.4
  */
 
 if (!defined('ABSPATH')) exit;
 
 // ─── Actualizaciones automáticas desde GitHub ─────────────────────────────
-require_once plugin_dir_path(__FILE__) . 'plugin-update-checker/load-v5p5.php';
+// Solo donde puede hacer falta (administración, cron y WP-CLI): así no se carga en cada visita a la web.
 use YahnisElsts\PluginUpdateChecker\v5\PucFactory;
-$simpleSmtpUpdateChecker = PucFactory::buildUpdateChecker(
-	'https://github.com/macgrafic/simple-smtp/',
-	__FILE__,
-	'simple-smtp'
-);
+if (is_admin() || wp_doing_cron() || (defined('WP_CLI') && WP_CLI)) {
+	require_once plugin_dir_path(__FILE__) . 'plugin-update-checker/load-v5p5.php';
+	PucFactory::buildUpdateChecker(
+		'https://github.com/macgrafic/simple-smtp/',
+		__FILE__,
+		'simple-smtp'
+	);
+}
 // ──────────────────────────────────────────────────────────────────────────
 
 class Simple_SMTP {
@@ -28,6 +31,7 @@ class Simple_SMTP {
 	const ERRORS     = 'simple_smtp_errors';
 	const PAGE       = 'simple-smtp';
 	const MAX_ERRORS = 20;
+	const ERROR_DAYS = 30;
 
 	/**
 	 * Campos configurables => [constante de wp-config.php, valor por defecto].
@@ -53,6 +57,8 @@ class Simple_SMTP {
 		add_filter('wp_mail_from', array($this, 'filter_from'), 999);
 		add_filter('wp_mail_from_name', array($this, 'filter_from_name'), 999);
 		add_action('wp_mail_failed', array($this, 'log_failure'));
+		// Limpieza diaria de WordPress: aprovecharla para borrar los errores antiguos
+		add_action('wp_scheduled_delete', array($this, 'purge_errors'));
 
 		if (is_admin()) {
 			add_action('admin_menu', array($this, 'add_menu'));
@@ -185,13 +191,34 @@ class Simple_SMTP {
 		}
 	}
 
+	/** Errores de los últimos ERROR_DAYS días (contienen destinatarios y asuntos: no se guardan más tiempo). */
+	private function recent_errors() {
+		$limit  = wp_date('Y-m-d H:i:s', time() - self::ERROR_DAYS * DAY_IN_SECONDS);
+		$errors = get_option(self::ERRORS, array());
+		return array_values(array_filter(is_array($errors) ? $errors : array(), function ($e) use ($limit) {
+			return isset($e['time']) && $e['time'] >= $limit;
+		}));
+	}
+
+	public function purge_errors() {
+		$stored = get_option(self::ERRORS, array());
+		if (!$stored) return;
+
+		$recent = $this->recent_errors();
+		if (!$recent) {
+			delete_option(self::ERRORS);
+		} elseif (count($recent) !== count($stored)) {
+			update_option(self::ERRORS, $recent, false);
+		}
+	}
+
 	public function log_failure($wp_error) {
 		$data = $wp_error->get_error_data();
 		$to   = isset($data['to']) ? implode(', ', (array) $data['to']) : '';
 		$subj = isset($data['subject']) ? $data['subject'] : '';
 		$msg  = $wp_error->get_error_message();
 
-		$errors = get_option(self::ERRORS, array());
+		$errors = $this->recent_errors();
 		array_unshift($errors, array(
 			'time'    => current_time('mysql'),
 			'to'      => $to,
@@ -264,8 +291,25 @@ class Simple_SMTP {
 			}
 		}
 
+		// La contraseña guardada solo vale para la conexión con la que se guardó. Si no, bastaría con
+		// cambiar el servidor por otro y enviar una prueba para recibirla allí.
+		if ($pass === '' && !empty($opts['pass_enc']) && !$this->is_locked('pass') && $this->connection_changed($old, $opts)) {
+			$this->redirect(array('need_pass' => 1));
+		}
+
 		update_option(self::OPTION, $opts, false);
 		$this->redirect(array('saved' => 1));
+	}
+
+	/** ¿Cambia el destino de la contraseña (servidor, puerto, cifrado o usuario)? */
+	private function connection_changed($old, $new) {
+		foreach (array('host', 'port', 'encryption', 'user') as $key) {
+			$default = $this->fields[$key][1];
+			$before  = isset($old[$key]) ? $old[$key] : $default;
+			$after   = isset($new[$key]) ? $new[$key] : $default;
+			if ((string) $before !== (string) $after) return true;
+		}
+		return false;
 	}
 
 	public function handle_test() {
@@ -354,7 +398,7 @@ class Simple_SMTP {
 		$enc      = $this->get('encryption');
 		$opts     = get_option(self::OPTION, array());
 		$has_pass = $this->is_locked('pass') ? ($this->get('pass') !== '') : !empty($opts['pass_enc']);
-		$errors   = get_option(self::ERRORS, array());
+		$errors   = $this->recent_errors();
 		$test     = get_transient('simple_smtp_test_' . get_current_user_id());
 		if ($test) delete_transient('simple_smtp_test_' . get_current_user_id());
 		?>
@@ -363,6 +407,9 @@ class Simple_SMTP {
 
 			<?php if (!empty($_GET['saved'])) : ?>
 				<div class="notice notice-success is-dismissible"><p>Ajustes guardados.</p></div>
+			<?php endif; ?>
+			<?php if (!empty($_GET['need_pass'])) : ?>
+				<div class="notice notice-error"><p><strong>No se han guardado los cambios.</strong> Por seguridad, para cambiar el servidor, el puerto, el cifrado o el usuario hay que volver a escribir la contraseña. Si el nuevo servidor no la necesita, marca «Borrar la contraseña guardada».</p></div>
 			<?php endif; ?>
 			<?php if (!empty($_GET['cleared'])) : ?>
 				<div class="notice notice-success is-dismissible"><p>Registro de errores vaciado.</p></div>
@@ -388,6 +435,10 @@ class Simple_SMTP {
 
 			<?php if ($this->pass_unreadable()) : ?>
 				<div class="notice notice-warning"><p>La contraseña guardada no se puede leer (probablemente cambiaron las claves de <code>wp-config.php</code>). Vuelve a escribirla.</p></div>
+			<?php endif; ?>
+
+			<?php if ($this->is_configured() && $this->get('auth') && !in_array($enc, array('tls', 'ssl'), true)) : ?>
+				<div class="notice notice-error"><p>⚠️ <strong>La contraseña y los correos viajan sin cifrar</strong> y alguien podría leerlos por el camino. Elige TLS (puerto 587) o SSL (puerto 465) en «Cifrado».</p></div>
 			<?php endif; ?>
 
 			<?php if (!$this->is_configured()) : ?>
@@ -456,7 +507,7 @@ class Simple_SMTP {
 								<?php if ($has_pass) : ?>
 									<br><label><input type="checkbox" name="pass_clear" value="1"> Borrar la contraseña guardada</label>
 								<?php endif; ?>
-								<p class="description">Se guarda cifrada en la base de datos con las claves secretas de <code>wp-config.php</code>. Nunca se vuelve a mostrar.</p>
+								<p class="description">Se guarda cifrada en la base de datos con las claves secretas de <code>wp-config.php</code>. Nunca se vuelve a mostrar, y hay que volver a escribirla si cambias el servidor, el puerto, el cifrado o el usuario.</p>
 							<?php endif; ?>
 						</td>
 					</tr>
@@ -491,6 +542,7 @@ class Simple_SMTP {
 
 			<hr>
 			<h2>Últimos errores de envío</h2>
+			<p class="description">Se guardan los <?php echo (int) self::MAX_ERRORS; ?> últimos, durante un máximo de <?php echo (int) self::ERROR_DAYS; ?> días.</p>
 			<?php if (!$errors) : ?>
 				<p>No hay errores registrados. 👍</p>
 			<?php else : ?>
